@@ -1,0 +1,221 @@
+// truba-mcp: every setting with its default value.
+//
+// Copy only the keys you want to change to ~/.config/truba-mcp/config.json
+// (or point $TRUBA_MCP_CONFIG / --config at another file). Comments and
+// trailing commas are allowed. Objects are merged with the defaults, lists
+// and scalars replace them.
+//
+// Any value can also be set without a file:
+//   environment:  TRUBA_MCP__advisor__objective=start_soonest
+//                 TRUBA_MCP__clusters__cuda__exclude_nodes='["kolyoz31"]'
+//   command line: truba-mcp --set advisor.objective=start_soonest ...
+// Precedence: defaults < config file < environment < --set.
+{
+  // Your user name on the clusters. null = $USER when running on a login
+  // node, `id -un` on the remote side when connecting over SSH.
+  "user": null,
+
+  // ------------------------------------------------------------------ clusters
+  // One entry per SLURM cluster. A cluster is used "locally" when this machine
+  // is one of its hosts (or `scontrol` reports its ClusterName); otherwise it
+  // is reached with `ssh <host>`, trying the hosts in order.
+  "clusters": {
+    "arf": {
+      "enabled": true,
+      "hosts": ["arf-ui1", "arf-ui2", "arf-ui3", "arf-ui4", "arf-ui5"],
+      "transport": "auto",                    // auto | local | ssh
+      "user": null,                           // per-cluster user name override
+      // arf rejects jobs whose working directory is outside these prefixes.
+      "workdir_prefixes": ["/arf/scratch/"],
+      // Used for scheduler dry runs and as the default --chdir. {user} is filled in.
+      "default_workdir": "/arf/scratch/{user}",
+      // Nodes you never want: always added to --exclude and left out of "free" counts.
+      "exclude_nodes": []
+    },
+    "cuda": {
+      "enabled": true,
+      "hosts": ["cuda-ui"],
+      "transport": "auto",
+      "user": null,
+      "workdir_prefixes": [],
+      "default_workdir": "/arf/scratch/{user}",
+      "exclude_nodes": []                     // e.g. ["kolyoz31"]
+    }
+  },
+
+  // ------------------------------------------------------------------ ssh
+  "ssh": {
+    "binary": "ssh",
+    "options": ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"],
+    "connect_timeout": 8,                     // seconds, per host
+    "control_master": true,                   // reuse one connection per login node (much faster)
+    "control_persist": "10m",
+    "control_path": "~/.ssh/truba-mcp-%C",
+    "jump_host": null,                        // e.g. "me@arf-ui1" to reach cuda-ui from a laptop (ssh -J)
+    "identity_file": null,
+    "host_map": {}                            // {"arf-ui1": "10.0.0.11"} when names do not resolve
+  },
+
+  // ------------------------------------------------------------------ runner / cache
+  "runner": {
+    "max_parallel": 4,                        // concurrent SLURM commands on the local cluster
+    "env": { "SLURM_TIME_FORMAT": "standard", "LC_ALL": "C" }
+  },
+  "timeouts": { "command": 30, "history": 120, "submit": 60 },   // seconds
+  "cache": {
+    "enabled": true,
+    // Seconds a result is reused. 0 = always ask SLURM again. Every tool also takes refresh=true.
+    "ttl": {
+      "nodes": 20,                            // node state / free resources
+      "queue": 10,                            // your jobs
+      "limits": 120,                          // associations, QoS
+      "static": 900,                          // partitions, slurm.conf values
+      "history": 180,                         // sacct
+      "estimate": 30                          // sbatch --test-only answers
+    }
+  },
+
+  // ------------------------------------------------------------------ hardware knowledge
+  // How a node's GPU model is recognised. First match wins. Keys: "feature"
+  // (node feature), "node" (regex on the node name), "partition". A typed gres
+  // (gpu:a100:4) is used directly when its type is in gpu_catalog.
+  "gpu_models": [
+    { "feature": "H200", "model": "H200" },
+    { "feature": "H100", "model": "H100" },
+    { "feature": "A100", "model": "A100" },
+    { "node": "^palamut\\d+$", "model": "A100" },
+    { "node": "^akya\\d+$", "model": "V100" },
+    { "node": "^barbun\\d+$", "model": "P100" }
+  ],
+  // Memory per GPU and rough training speed relative to advisor.reference_gpu.
+  // The speed scales the walltime you give ("2h on an H100") for slower GPUs.
+  // Measure your own workload and adjust: these are the biggest lever on the ranking.
+  "gpu_catalog": {
+    "H200": { "mem_gb": 141, "speed": 1.0 },
+    "H100": { "mem_gb": 80, "speed": 1.0 },
+    "A100": { "mem_gb": 80, "speed": 0.6 },
+    "V100": { "mem_gb": 16, "speed": 0.33 },
+    "P100": { "mem_gb": 16, "speed": 0.07 },
+    "unknown": { "mem_gb": 0, "speed": 0.3 }
+  },
+  // Rules of TRUBA's submit filter that SLURM itself does not report.
+  //   gpu_required    the partition only takes jobs with --gres=gpu:N
+  //   cpus_per_gpu    exactly this many cores per GPU
+  //   cores_per_node  allowed core counts per node (requests are rounded up)
+  "partition_rules": {
+    "kolyoz-cuda": { "gpu_required": true, "cpus_per_gpu": 16 },
+    "akya-cuda": { "gpu_required": true, "cpus_per_gpu": 10 },
+    "barbun-cuda": { "gpu_required": true, "cpus_per_gpu": 20 },
+    "barbun": { "cores_per_node": [20, 40] },
+    "orfoz": { "cores_per_node": [56, 112] },
+    "hamsi": { "cores_per_node": [56] }
+  },
+  // Caps on running jobs that are counted across several partitions.
+  "limit_groups": [
+    { "name": "arf-gpu", "cluster": "arf", "partitions": ["akya-cuda", "barbun-cuda"], "max_running_jobs": 8 }
+  ],
+
+  // ------------------------------------------------------------------ advisor (truba_recommend)
+  "advisor": {
+    // finish_soonest  minimise wait + runtime (default)
+    // start_soonest   minimise wait only
+    // fastest_gpu     fastest hardware first, wait breaks ties
+    "objective": "finish_soonest",
+    // Ask the scheduler for real start times with `sbatch --test-only` (submits
+    // nothing). false = estimate from free resources only.
+    "use_test_only": true,
+    "max_test_only_calls": 24,                // per recommendation
+    // Also try shorter walltimes: short jobs can be backfilled into gaps.
+    "time_sweep": true,
+    "time_sweep_minutes": [30, 60, 120, 240, 480, 720, 1440, 2880],
+    "time_sweep_min_gain_minutes": 20,        // only mention a window that starts this much earlier
+    "unknown_wait_hours": 24,                 // assumed wait when the scheduler gives no estimate
+    "default_cpus_per_gpu": 8,                // on partitions without a cores-per-GPU rule
+    "reference_gpu": "H100",                  // the GPU your `time` argument refers to
+    "prefer_partitions": [],                  // get a bonus in the ranking
+    "avoid_partitions": [],                   // get a penalty (still shown)
+    "exclude_partitions": [],                 // never suggested
+    "prefer_bonus_hours": 1.0,
+    "avoid_penalty_hours": 6.0,
+    "avoid_degraded_nodes": true,             // exclude nodes that expose fewer GPUs than their peers
+    "min_speed": 0.0,                         // hide GPUs slower than this (0.3 hides P100)
+    "max_options": 6,
+    "weights": { "wait": 1.0, "runtime": 1.0 }   // score = wait*w + runtime*w (finish_soonest)
+  },
+
+  // ------------------------------------------------------------------ broken-node detection
+  "bad_nodes": {
+    "auto": true,                             // learn from your own job history
+    "window_days": 7,
+    "quick_fail_seconds": 180,                // a FAILED/NODE_FAIL job shorter than this counts
+    "min_failures": 2,
+    "min_fail_ratio": 0.6,                    // failures / all your jobs on that node
+    // Generated scripts append a line here when their GPU check fails.
+    "marker_file": "~/.cache/truba-mcp/bad_nodes.log"
+  },
+
+  // ------------------------------------------------------------------ history / right-sizing
+  "history": { "default_days": 7, "max_days": 90, "max_jobs": 3000 },
+  "efficiency": {
+    "cpu_low": 0.5,                           // below this share of busy cores: advise fewer cores
+    "mem_low": 0.3,                           // peak below this share of --mem: advise less memory
+    "time_low": 0.3,                          // longest run below this share of --time: advise shorter --time
+    "gpu_low": 0.5,                           // mean GPU utilisation (needs script.gpu_monitor logs)
+    "mem_headroom": 1.25,                     // suggested --mem = peak * this
+    "time_headroom": 1.3,                     // suggested --time = longest run * this
+    "min_time_minutes": 10
+  },
+
+  // ------------------------------------------------------------------ generated scripts (truba_script)
+  // Defaults; each can be overridden per call.
+  "script": {
+    "shebang": "#!/bin/bash",
+    "strict_mode": true,                      // set -eo pipefail
+    "conda_init": "/arf/sw/comp/python/miniconda3/etc/profile.d/conda.sh",
+    "conda_env": null,                        // e.g. "/arf/home/<you>/miniconda3/envs/myenv"
+    "modules": [],                            // module load ...
+    "env": { "PYTHONUNBUFFERED": "1" },
+    "omp_threads": "auto",                    // auto = $SLURM_CPUS_PER_TASK | a number | null
+    // Abort in seconds when the node's GPU is broken instead of running on CPU.
+    "gpu_sanity_check": "auto",               // auto | torch | nvidia-smi | false
+    "gpu_monitor": false,                     // log GPU utilisation/memory with nvidia-smi
+    "gpu_monitor_interval": 30,               // seconds
+    "gpu_monitor_dir": "~/.cache/truba-mcp/gpu",
+    "output_pattern": "%x-%j.out",
+    "array_output_pattern": "%x-%A_%a.out",
+    "separate_stderr": false,                 // also write a .err file
+    "log_dir": "",                            // e.g. "logs" (created before submit when allowed)
+    "mail_user": null,
+    "mail_type": "END,FAIL",
+    "account": null,
+    "qos": null,
+    "requeue": false,                         // --requeue, and requeue itself near the time limit
+    "signal_seconds": 0,                      // >0: SIGUSR1 this long before the limit (checkpoint hook)
+    "hf_offline": false,                      // HF_HUB_OFFLINE=1 (compute nodes have no internet)
+    "print_job_info": true,
+    "preamble": [],                           // shell lines before your commands
+    "epilogue": []                            // shell lines after them
+  },
+
+  // ------------------------------------------------------------------ safety
+  // Out of the box the server cannot change anything on the cluster.
+  "permissions": {
+    "allow_submit": false,                    // enables the truba_submit tool
+    "allow_cancel": false,                    // enables the truba_cancel tool (your own jobs only)
+    "allow_write": false,                     // lets truba_script save the script to disk
+    "require_confirm": true,                  // submit/cancel additionally need confirm=true per call
+    "write_prefixes": ["/arf/scratch/", "/arf/home/"],
+    "read_prefixes": ["/arf/"]                // where truba_logs / truba_validate may read
+  },
+
+  // ------------------------------------------------------------------ output
+  "output": {
+    "format": "text",                         // text | json | both
+    "structured_content": false,              // also return MCP structuredContent
+    "max_rows": 40,
+    "max_log_lines": 200,
+    "max_chars": 60000                        // hard cap per tool result
+  },
+  "tools": { "disabled": [] },                // e.g. ["truba_storage"]
+  "logging": { "level": "WARNING", "file": null }   // logs go to stderr (and this file)
+}

@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.coverage
+# previous local prototype and site-specific data: never publish
+.eski-v0.1/
+# local configuration may name users, accounts and hosts
+config.json
+*.local.json
+*.log

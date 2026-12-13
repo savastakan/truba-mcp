@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "truba-mcp"
+dynamic = ["version"]
+description = "MCP server for the TRUBA HPC clusters: live free resources, scheduler-backed job placement advice, script generation and linting."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["mcp", "slurm", "hpc", "truba", "gpu", "scheduler"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: System :: Distributed Computing",
+]
+dependencies = []
+
+[project.scripts]
+truba-mcp = "truba_mcp.__main__:main"
+
+[tool.setuptools]
+packages = ["truba_mcp"]
+
+[tool.setuptools.dynamic]
+version = { attr = "truba_mcp.__version__" }
